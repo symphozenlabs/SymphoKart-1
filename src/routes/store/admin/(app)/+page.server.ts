@@ -67,7 +67,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			supportRequests,
 			ticketReplies,
 			orders: show.orders ? work : null,
-			outOfStock: show.catalog ? work.outOfStock : null
+			outOfStock: show.catalog ? work.outOfStock : null,
+			approvals: work.approvals
 		}),
 		/** What is left before the store can open; null once it has. */
 		setup: flow && !flow.complete ? flow : null

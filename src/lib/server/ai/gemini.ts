@@ -62,17 +62,20 @@ export async function askGemini(q: {
 	system: string;
 	prompt: string;
 	image?: GeminiImage | null;
+	/** More photos, or a voice note (audio/wav), read before the prompt. */
+	media?: GeminiImage[];
 	schema: object;
 }): Promise<GeminiAnswer> {
 	const key = env.GEMINI_API_KEY;
 	if (!key) throw new GeminiError('key', 'GEMINI_API_KEY is not set');
+	const media = [...(q.image ? [q.image] : []), ...(q.media ?? [])];
 	const body = (model: string) =>
 		JSON.stringify({
 			systemInstruction: { parts: [{ text: q.system }] },
 			contents: [
 				{
 					role: 'user',
-					parts: [...(q.image ? [{ inlineData: q.image }] : []), { text: q.prompt }]
+					parts: [...media.map((m) => ({ inlineData: m })), { text: q.prompt }]
 				}
 			],
 			generationConfig: {

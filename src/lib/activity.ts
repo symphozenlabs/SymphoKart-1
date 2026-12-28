@@ -94,6 +94,12 @@ const LABELS: Record<string, { text: string; icon: string }> = {
 	'expense.saved': { text: 'Recorded an expense', icon: 'payments' },
 	'expense.deleted': { text: 'Deleted an expense', icon: 'payments' },
 	'catalog.images_added': { text: 'Added product photos', icon: 'add_photo_alternate' },
+	'whatsapp.product_added': { text: 'Added a product on WhatsApp', icon: 'chat' },
+	'whatsapp.product_approved': {
+		text: 'Approved a product added on WhatsApp',
+		icon: 'check_circle'
+	},
+	'whatsapp.product_declined': { text: 'Declined a product added on WhatsApp', icon: 'block' },
 	'catalog.image_deleted': { text: 'Deleted a product photo', icon: 'hide_image' },
 	'payment.razorpay_connected': { text: 'Connected Razorpay', icon: 'account_balance' },
 	'payment.razorpay_disconnected': { text: 'Disconnected Razorpay', icon: 'link_off' },

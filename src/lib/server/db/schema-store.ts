@@ -1076,12 +1076,115 @@ export const aiUsage = pgTable(
 		/** e.g. "2026-12" */
 		month: text('month').notNull(),
 		drafts: integer('drafts').notNull().default(0),
+		/** Chat messages the AI read to add products by WhatsApp. */
+		chatMessages: integer('chat_messages').notNull().default(0),
 		inputTokens: integer('input_tokens').notNull().default(0),
 		outputTokens: integer('output_tokens').notNull().default(0),
 		updatedAt: updatedAt()
 	},
 	(t) => [
 		primaryKey({ name: 'ai_usage_pkey', columns: [t.storeId, t.month] }),
-		check('ai_usage_drafts_check', sql`${t.drafts} >= 0`)
+		check('ai_usage_drafts_check', sql`${t.drafts} >= 0`),
+		check('ai_usage_chat_messages_check', sql`${t.chatMessages} >= 0`)
 	]
 );
+
+// ---------------------------------------------------------------------------
+// Adding products by WhatsApp (Phase 6). For now the chat is a test page in
+// the merchant admin; a real WhatsApp number plugs into the same rows later.
+// A draft is one product being described; messages are the chat, per person.
+// ---------------------------------------------------------------------------
+
+/** Same shape as WaFields in src/lib/commerce/whatsapp.ts. */
+export type WaDraftFields = {
+	name: string | null;
+	description: string | null;
+	categoryId: string | null;
+	newCategory: string | null;
+	pricePaise: number | null;
+	mrpPaise: number | null;
+	stock: number | null;
+	hsn: string | null;
+	gstRateBp: number | null;
+	tags: string[];
+	seoTitle: string | null;
+	seoDescription: string | null;
+	gstSaid: boolean;
+	categoryMade?: boolean;
+};
+export type WaDraftPhoto = { key: string; contentType: string; size: number };
+export type WaMessageButton = { id: string; title: string };
+
+export const whatsappDrafts = pgTable(
+	'whatsapp_drafts',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		storeId: storeId(),
+		/** Who is describing the product. */
+		createdBy: uuid('created_by').notNull(),
+		/** One of WA_DRAFT_STATUSES (src/lib/commerce/whatsapp.ts). */
+		status: text('status').notNull().default('collecting'),
+		/** en, ta or tanglish: the language the bot answers in. */
+		language: text('language').notNull().default('en'),
+		fields: jsonb('fields').$type<WaDraftFields>().notNull(),
+		/** Photos waiting under stores/{store_id}/whatsapp/{id}/ until the product is saved. */
+		photos: jsonb('photos').$type<WaDraftPhoto[]>().notNull().default([]),
+		/** Set once saved. Not a foreign key: the history stays when the product is deleted. */
+		productId: uuid('product_id'),
+		createdAt: createdAt(),
+		updatedAt: updatedAt()
+	},
+	(t) => [
+		unique('whatsapp_drafts_store_id_key').on(t.storeId, t.id),
+		check(
+			'whatsapp_drafts_status_check',
+			sql`${t.status} in ('collecting', 'asking', 'review', 'owner', 'published', 'declined', 'cancelled')`
+		),
+		check('whatsapp_drafts_language_check', sql`${t.language} in ('en', 'ta', 'tanglish')`),
+		foreignKey({
+			name: 'whatsapp_drafts_user_fk',
+			columns: [t.storeId, t.createdBy],
+			foreignColumns: [merchantUsers.storeId, merchantUsers.id]
+		}).onDelete('cascade'),
+		// One product at a time per person.
+		uniqueIndex('whatsapp_drafts_one_open_key')
+			.on(t.storeId, t.createdBy)
+			.where(sql`${t.status} in ('collecting', 'asking', 'review')`),
+		index('whatsapp_drafts_store_status_idx').on(t.storeId, t.status)
+	]
+);
+
+export const whatsappMessages = pgTable(
+	'whatsapp_messages',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		storeId: storeId(),
+		/** Whose chat this is. */
+		merchantUserId: uuid('merchant_user_id').notNull(),
+		/** in: from the merchant. out: from the bot. */
+		direction: text('direction').notNull(),
+		/** text, image or audio. */
+		kind: text('kind').notNull().default('text'),
+		/** The text; for a voice note, what the AI heard. */
+		body: text('body').notNull().default(''),
+		/** A photo. Null once it is gone (draft cancelled). Voice notes are not kept. */
+		mediaKey: text('media_key'),
+		durationSec: integer('duration_sec'),
+		draftId: uuid('draft_id'),
+		buttons: jsonb('buttons').$type<WaMessageButton[]>().notNull().default([]),
+		createdAt: createdAt()
+	},
+	(t) => [
+		check('whatsapp_messages_direction_check', sql`${t.direction} in ('in', 'out')`),
+		check('whatsapp_messages_kind_check', sql`${t.kind} in ('text', 'image', 'audio')`),
+		foreignKey({
+			name: 'whatsapp_messages_user_fk',
+			columns: [t.storeId, t.merchantUserId],
+			foreignColumns: [merchantUsers.storeId, merchantUsers.id]
+		}).onDelete('cascade'),
+		index('whatsapp_messages_chat_idx').on(t.storeId, t.merchantUserId, t.createdAt)
+	]
+);
+
+export type WhatsappDraft = typeof whatsappDrafts.$inferSelect;
+export type WhatsappMessage = typeof whatsappMessages.$inferSelect;

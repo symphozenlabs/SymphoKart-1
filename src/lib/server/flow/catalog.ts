@@ -7,9 +7,22 @@ import { act, forAccess, open } from './links';
 export function productLinks(
 	p: { id: string; name: string; slug: string; status: 'active' | 'draft' | 'archived' },
 	storeLive: boolean,
-	access: MerchantAccess | null
+	access: MerchantAccess | null,
+	/** Added by staff on WhatsApp: only the owner can put it on sale, by approving it. */
+	waiting = false
 ): Link[] {
 	const at = `/admin/products/${p.id}`;
+	if (waiting)
+		return access === 'owner'
+			? [
+					act('approve', 'Approve', `${at}?/waApprove`, { tone: 'primary', icon: 'check_circle' }),
+					act('decline', 'Decline', `${at}?/waDecline`, {
+						tone: 'destructive',
+						icon: 'block',
+						confirm: `Decline “${p.name}”? It is deleted, and whoever added it is told on WhatsApp.`
+					})
+				]
+			: [];
 	const links: Link[] = [];
 	if (p.status !== 'active')
 		links.push(

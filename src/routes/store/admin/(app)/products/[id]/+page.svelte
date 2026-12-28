@@ -52,6 +52,18 @@
 		</div>
 	</header>
 
+	{#if data.waiting}
+		<Alert tone="warning">
+			{#if data.isOwner}
+				{data.waiting.by} added this on WhatsApp. Shoppers cannot see it until you approve it. Check the
+				details below first; you can change anything.
+			{:else}
+				Added on WhatsApp by {data.waiting.by}. It goes on sale once the store owner approves it.
+				You can still change the details.
+			{/if}
+		</Alert>
+	{/if}
+
 	<Notify param="saved" value="new" message="Product added." />
 	<Notify on={form} message={notice} />
 	{#if featuredError}<Alert tone="warning">{featuredError}</Alert>{/if}

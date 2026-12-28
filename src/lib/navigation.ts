@@ -33,7 +33,8 @@ export type NavItem = {
 
 /** Work a merchant can have waiting. */
 /** help: tickets with a reply or a resolution from SymphoKart not opened yet. */
-export type WorkKey = 'pack' | 'ship' | 'transit' | 'returns' | 'outOfStock' | 'help';
+/** approvals: products staff added on WhatsApp, waiting for the owner. */
+export type WorkKey = 'pack' | 'ship' | 'transit' | 'returns' | 'outOfStock' | 'help' | 'approvals';
 
 export type NavTab = {
 	name: string;
@@ -187,7 +188,8 @@ export const merchantNav: NavGroup[] = [
 					{ name: 'All products', href: '/admin/products' },
 					{ name: 'Stock', href: '/admin/inventory', counts: 'outOfStock' },
 					{ name: 'Categories', href: '/admin/categories' },
-					{ name: 'Reviews', href: '/admin/reviews' }
+					{ name: 'Reviews', href: '/admin/reviews' },
+					{ name: 'WhatsApp', href: '/admin/products/whatsapp', counts: 'approvals' }
 				]
 			}
 		]

@@ -27,6 +27,33 @@ const order = (over: Partial<OrderState> = {}): OrderState => ({
 	...over
 });
 
+describe('productLinks for a product added by staff on WhatsApp', () => {
+	const tea = { id: 'p1', name: 'Tea', slug: 'tea', status: 'draft' as const };
+	it('lets only the owner approve or decline it', () => {
+		expect(rels(productLinks(tea, true, 'owner', true))).toEqual(['approve', 'decline']);
+		for (const who of ['manager', 'catalog', 'support'] as const)
+			expect(productLinks(tea, true, who, true)).toEqual([]);
+	});
+	it('offers no way to put it on sale without approval', () => {
+		expect(rels(productLinks(tea, true, 'owner', false))).toContain('activate');
+		expect(rels(productLinks(tea, true, 'owner', true))).not.toContain('activate');
+	});
+});
+
+describe('homeTasks: approvals', () => {
+	it('puts products waiting for the owner on the to do list', () => {
+		const tasks = homeTasks({
+			supportRequests: 0,
+			ticketReplies: 0,
+			orders: null,
+			outOfStock: null,
+			approvals: 2
+		});
+		expect(tasks.map((t) => t.rel)).toEqual(['approve']);
+		expect(tasks[0]!.link.href).toBe('/admin/products/whatsapp');
+	});
+});
+
 describe('orderLinks', () => {
 	it('leads from packing to shipping to delivery', () => {
 		const step = (fulfilment: OrderState['fulfilment']) =>
@@ -245,7 +272,10 @@ describe('every link', () => {
 				links.push(...returnLinks(r, who, money), ...returnLinks(r, who));
 			}
 		for (const status of ['active', 'draft', 'archived'] as const)
-			links.push(...productLinks({ id: 'p1', name: 'Tea', slug: 'tea', status }, true, who));
+			links.push(
+				...productLinks({ id: 'p1', name: 'Tea', slug: 'tea', status }, true, who),
+				...productLinks({ id: 'p1', name: 'Tea', slug: 'tea', status }, true, who, true)
+			);
 		for (const on of [true, false])
 			links.push(
 				...offerLinks({ id: 'f1', active: on }, who),

@@ -12,6 +12,8 @@ export type TaskState = {
 	orders: { pack: number; ship: number; transit: number; returns: number } | null;
 	/** Null when the person's role does not work on the catalog. */
 	outOfStock: number | null;
+	/** Products staff added on WhatsApp, waiting for the owner (owner only). */
+	approvals?: number;
 };
 
 export type Task = {
@@ -47,6 +49,15 @@ export function homeTasks(s: TaskState): Task[] {
 		'Nobody can look inside until you approve.',
 		'Decide',
 		'/admin/settings/support'
+	);
+	add(
+		s.approvals ?? 0,
+		'approve',
+		'pending_actions',
+		n(s.approvals ?? 0, 'product waiting for your approval', 'products waiting for your approval'),
+		'Added by your staff on WhatsApp. Shoppers see them once you approve.',
+		'Review',
+		'/admin/products/whatsapp'
 	);
 	add(
 		o?.returns ?? 0,

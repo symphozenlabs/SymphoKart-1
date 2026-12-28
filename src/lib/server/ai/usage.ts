@@ -7,6 +7,7 @@ import { db } from '$lib/server/db';
 import { aiUsage } from '$lib/server/db/schema-store';
 import { AI_DRAFTS_PER_MONTH } from '$lib/ai/writer';
 import { istDay } from '$lib/commerce/sales-period';
+import { WA_MESSAGES_PER_MONTH } from '$lib/commerce/whatsapp';
 
 const thisMonth = () => istDay(Date.now()).slice(0, 7);
 const mine = (storeId: string, month: string) =>
@@ -54,5 +55,30 @@ export async function addTokens(storeId: string, month: string, input: number, o
 			inputTokens: sql`${aiUsage.inputTokens} + ${input}`,
 			outputTokens: sql`${aiUsage.outputTokens} + ${output}`
 		})
+		.where(mine(storeId, month));
+}
+
+/**
+ * One chat message read by the AI (adding products by WhatsApp), counted
+ * apart from the writer's drafts. Null when the month's messages are used up.
+ */
+export async function takeChat(storeId: string): Promise<{ month: string } | null> {
+	const month = thisMonth();
+	const [row] = await db
+		.insert(aiUsage)
+		.values({ storeId, month, chatMessages: 1 })
+		.onConflictDoUpdate({
+			target: [aiUsage.storeId, aiUsage.month],
+			set: { chatMessages: sql`${aiUsage.chatMessages} + 1`, updatedAt: new Date() },
+			setWhere: sql`${aiUsage.chatMessages} < ${WA_MESSAGES_PER_MONTH}`
+		})
+		.returning({ n: aiUsage.chatMessages });
+	return row ? { month } : null;
+}
+
+export async function returnChat(storeId: string, month: string) {
+	await db
+		.update(aiUsage)
+		.set({ chatMessages: sql`greatest(${aiUsage.chatMessages} - 1, 0)`, updatedAt: new Date() })
 		.where(mine(storeId, month));
 }

@@ -176,6 +176,13 @@
       "when": 1797521180688,
       "tag": "0024_manual_orders",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798434259881,
+      "tag": "0025_whatsapp_listing",
+      "breakpoints": true
     }
   ]
 }
