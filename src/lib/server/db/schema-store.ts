@@ -1111,6 +1111,10 @@ export type WaDraftFields = {
 	seoDescription: string | null;
 	gstSaid: boolean;
 	categoryMade?: boolean;
+	categoryChosen?: boolean;
+	categoryGuess?: string | null;
+	existing?: { productId: string; name: string; variantId: string | null } | null;
+	notExisting?: boolean;
 };
 export type WaDraftPhoto = { key: string; contentType: string; size: number };
 export type WaMessageButton = { id: string; title: string };

@@ -64,7 +64,17 @@ export type WaFields = {
 	gstSaid: boolean;
 	/** Set when saved: the category was made for this product. */
 	categoryMade?: boolean;
+	/** The merchant chose the category (or no category): the AI never picks it. */
+	categoryChosen?: boolean;
+	/** The AI's idea for a new category, offered as a button. */
+	categoryGuess?: string | null;
+	/** The product is already in the store: the merchant is offered to add to its stock. */
+	existing?: WaExisting | null;
+	/** The merchant said it is a different product from the one that looked the same. */
+	notExisting?: boolean;
 };
+
+export type WaExisting = { productId: string; name: string; variantId: string | null };
 
 export const emptyFields = (): WaFields => ({
 	name: null,
@@ -82,14 +92,20 @@ export const emptyFields = (): WaFields => ({
 	gstSaid: false
 });
 
-export type WaMissing = 'name' | 'price' | 'stock' | 'hsn' | 'gst';
+export type WaMissing = 'name' | 'price' | 'stock' | 'category' | 'hsn' | 'gst';
 
-/** What still has to be asked before the preview, in the order it is asked. */
+/**
+ * What still has to be asked before the preview, in the order it is asked.
+ * A product already in the store only needs how many came in.
+ */
 export function missingFields(f: WaFields): WaMissing[] {
 	const out: WaMissing[] = [];
+	const noStock = f.stock === null || !Number.isInteger(f.stock) || f.stock < 0;
+	if (f.existing) return noStock ? ['stock'] : [];
 	if (!f.name || f.name.trim().length < 2) out.push('name');
 	if (f.pricePaise === null || f.pricePaise < 100) out.push('price');
-	if (f.stock === null || !Number.isInteger(f.stock) || f.stock < 0) out.push('stock');
+	if (noStock) out.push('stock');
+	if (!f.categoryChosen) out.push('category');
 	if (!f.hsn || hsnSacProblem(f.hsn)) out.push('hsn');
 	else if (f.gstRateBp === null || !isGstRate(f.gstRateBp)) out.push('gst');
 	return out;
@@ -197,6 +213,25 @@ type Words = {
 	maybe: string;
 	photosLost: string;
 	badVoice: string;
+	noCategory: string;
+	newCategoryButton: (name: string) => string;
+	newProduct: string;
+	existsAsk: (name: string, stock: number) => string;
+	existsOffer: (name: string, stock: number) => string;
+	existsWhich: (name: string) => string;
+	stockNow: (label: string, stock: number) => string;
+	stockAddOrSet: string;
+	stockWhich: (name: string) => string;
+	stockAdd: (qty: number, to: number) => string;
+	stockSet: (qty: number) => string;
+	stockLess: (qty: number, to: number) => string;
+	stockNo: string;
+	stockDone: (label: string, stock: number) => string;
+	stockKept: string;
+	stockHow: string;
+	stockNotFound: string;
+	stockNotTracked: (label: string) => string;
+	stockFailed: string;
 };
 
 export const WORDS: Record<WaLanguage, Words> = {
@@ -209,6 +244,7 @@ export const WORDS: Record<WaLanguage, Words> = {
 			name: 'What is the product called?',
 			price: 'What is the selling price in ₹?',
 			stock: 'How many do you have in stock?',
+			category: 'Which category does it go in? Tap one below, or type a category name.',
 			hsn: 'What is its HSN code? It is on your purchase bill (4 to 8 digits).',
 			gst: 'What GST rate does it have? For example 5% or 18%.'
 		},
@@ -254,7 +290,32 @@ export const WORDS: Record<WaLanguage, Words> = {
 		failed: 'Sorry, I could not save the product. Please try again, or add it in the admin.',
 		maybe: 'It may be one of these:',
 		photosLost: 'Some photos could not be added. Please add them on the product page.',
-		badVoice: 'Sorry, I could not play that voice note. Please record it again.'
+		badVoice: 'Sorry, I could not play that voice note. Please record it again.',
+		noCategory: 'No category',
+		newCategoryButton: (name) => `New: ${name}`,
+		newProduct: 'New product',
+		existsAsk: (name, stock) =>
+			`"${name}" is already in your store, with ${stock} in stock. How many more did you get?`,
+		existsOffer: (name, stock) =>
+			`"${name}" is already in your store, with ${stock} in stock. Add these to its stock, or is it a different product?`,
+		existsWhich: (name) =>
+			`"${name}" is already in your store. Which one did you get more of? Or is it a different product?`,
+		stockNow: (label, stock) => `*${label}* has ${stock} in stock now.`,
+		stockAddOrSet: 'Add to it, or set it to that number?',
+		stockWhich: (name) => `Which "${name}"?`,
+		stockAdd: (qty, to) => `Add ${qty} → ${to}`,
+		stockSet: (qty) => `Set to ${qty}`,
+		stockLess: (qty, to) => `Take off ${qty} → ${to}`,
+		stockNo: 'No change',
+		stockDone: (label, stock) => `Done. "${label}" now has ${stock} in stock.`,
+		stockKept: 'OK, nothing changed.',
+		stockHow:
+			'Say the product and the number together, for example: "cotton saree stock 20" or "add 5 cotton saree".',
+		stockNotFound:
+			'I could not find that product in your store. Say its name as it is in your store.',
+		stockNotTracked: (label) =>
+			`"${label}" is set to never run out, so it has no stock count. You can change that on its product page.`,
+		stockFailed: 'Sorry, the stock could not be changed. Please try again, or change it in Stock.'
 	},
 	ta: {
 		photoFirst:
@@ -265,6 +326,7 @@ export const WORDS: Record<WaLanguage, Words> = {
 			name: 'பொருளின் பெயர் என்ன?',
 			price: 'விற்பனை விலை எவ்வளவு (₹)?',
 			stock: 'கையிருப்பில் எத்தனை உள்ளன?',
+			category: 'இது எந்த வகையில் சேர வேண்டும்? கீழே ஒன்றைத் தொடுங்கள், அல்லது வகையின் பெயரை டைப் செய்யுங்கள்.',
 			hsn: 'இதன் HSN குறியீடு என்ன? வாங்கிய பில்லில் இருக்கும் (4 முதல் 8 இலக்கங்கள்).',
 			gst: 'இதற்கு GST எத்தனை சதவீதம்? உதாரணமாக 5% அல்லது 18%.'
 		},
@@ -309,7 +371,32 @@ export const WORDS: Record<WaLanguage, Words> = {
 		failed: 'மன்னிக்கவும், பொருளைச் சேமிக்க முடியவில்லை. மீண்டும் முயலுங்கள் அல்லது அட்மினில் சேர்க்கவும்.',
 		maybe: 'இவற்றில் ஒன்றாக இருக்கலாம்:',
 		photosLost: 'சில புகைப்படங்களைச் சேர்க்க முடியவில்லை. பொருள் பக்கத்தில் சேர்க்கவும்.',
-		badVoice: 'மன்னிக்கவும், அந்த வாய்ஸ் நோட்டை இயக்க முடியவில்லை. மீண்டும் பதிவு செய்யுங்கள்.'
+		badVoice: 'மன்னிக்கவும், அந்த வாய்ஸ் நோட்டை இயக்க முடியவில்லை. மீண்டும் பதிவு செய்யுங்கள்.',
+		noCategory: 'வகை இல்லை',
+		newCategoryButton: (name) => `புதியது: ${name}`,
+		newProduct: 'புதிய பொருள்',
+		existsAsk: (name, stock) =>
+			`"${name}" ஏற்கனவே உங்கள் கடையில் உள்ளது, கையிருப்பு ${stock}. இன்னும் எத்தனை வந்தன?`,
+		existsOffer: (name, stock) =>
+			`"${name}" ஏற்கனவே உங்கள் கடையில் உள்ளது, கையிருப்பு ${stock}. இவற்றை அதன் கையிருப்பில் சேர்க்கவா, அல்லது இது வேறு பொருளா?`,
+		existsWhich: (name) =>
+			`"${name}" ஏற்கனவே உங்கள் கடையில் உள்ளது. எதில் கூடுதலாக வந்தது? அல்லது இது வேறு பொருளா?`,
+		stockNow: (label, stock) => `*${label}* – இப்போது கையிருப்பு ${stock}.`,
+		stockAddOrSet: 'இதனுடன் சேர்க்கவா, அல்லது அந்த எண்ணாக மாற்றவா?',
+		stockWhich: (name) => `எந்த "${name}"?`,
+		stockAdd: (qty, to) => `${qty} சேர் → ${to}`,
+		stockSet: (qty) => `${qty} ஆக மாற்று`,
+		stockLess: (qty, to) => `${qty} குறை → ${to}`,
+		stockNo: 'மாற்ற வேண்டாம்',
+		stockDone: (label, stock) => `முடிந்தது. "${label}" கையிருப்பு இப்போது ${stock}.`,
+		stockKept: 'சரி, எதுவும் மாற்றப்படவில்லை.',
+		stockHow:
+			'பொருளின் பெயரையும் எண்ணையும் சேர்த்துச் சொல்லுங்கள். உதாரணம்: "காட்டன் சேலை ஸ்டாக் 20" அல்லது "காட்டன் சேலை 5 சேர்".',
+		stockNotFound: 'அந்தப் பொருள் உங்கள் கடையில் கிடைக்கவில்லை. கடையில் உள்ள பெயரைச் சொல்லுங்கள்.',
+		stockNotTracked: (label) =>
+			`"${label}" ஒருபோதும் தீராது என அமைக்கப்பட்டுள்ளது, அதனால் கையிருப்பு எண் இல்லை. பொருள் பக்கத்தில் மாற்றலாம்.`,
+		stockFailed:
+			'மன்னிக்கவும், கையிருப்பை மாற்ற முடியவில்லை. மீண்டும் முயலுங்கள் அல்லது Stock பக்கத்தில் மாற்றுங்கள்.'
 	},
 	tanglish: {
 		photoFirst:
@@ -320,6 +407,8 @@ export const WORDS: Record<WaLanguage, Words> = {
 			name: 'Product peru enna?',
 			price: 'Selling price evlo (₹)?',
 			stock: 'Stock la evlo irukku?',
+			category:
+				'Idhu endha category la varanum? Keezha onna thodunga, illa category peru type pannunga.',
 			hsn: 'HSN code enna? Purchase bill la irukkum (4 to 8 digits).',
 			gst: 'GST evlo percent? Udharanama 5% illa 18%.'
 		},
@@ -365,7 +454,32 @@ export const WORDS: Record<WaLanguage, Words> = {
 			'Sorry, product save panna mudiyala. Thirumba try pannunga, illa admin la add pannunga.',
 		maybe: 'Idhula onna irukkalam:',
 		photosLost: 'Sila photos add aagala. Product page la add pannunga.',
-		badVoice: 'Sorry, andha voice note play aagala. Thirumba record pannunga.'
+		badVoice: 'Sorry, andha voice note play aagala. Thirumba record pannunga.',
+		noCategory: 'Category venam',
+		newCategoryButton: (name) => `Pudhusu: ${name}`,
+		newProduct: 'Pudhu product',
+		existsAsk: (name, stock) =>
+			`"${name}" already unga store la irukku, stock la ${stock}. Innum evlo vandhuchu?`,
+		existsOffer: (name, stock) =>
+			`"${name}" already unga store la irukku, stock la ${stock}. Idha stock la serkkava, illa idhu vera product ah?`,
+		existsWhich: (name) =>
+			`"${name}" already unga store la irukku. Edhula innum vandhuchu? Illa idhu vera product ah?`,
+		stockNow: (label, stock) => `*${label}* – ippo stock la ${stock}.`,
+		stockAddOrSet: 'Idhoda serkkava, illa andha number ah maathava?',
+		stockWhich: (name) => `Endha "${name}"?`,
+		stockAdd: (qty, to) => `${qty} seru → ${to}`,
+		stockSet: (qty) => `${qty} ah maathu`,
+		stockLess: (qty, to) => `${qty} kurai → ${to}`,
+		stockNo: 'Maatha venam',
+		stockDone: (label, stock) => `Mudinjudhu. "${label}" ippo stock la ${stock}.`,
+		stockKept: 'Seri, edhuvum maathala.',
+		stockHow:
+			'Product peru, number rendum serthu sollunga. Udharanam: "cotton saree stock 20" illa "cotton saree 5 add pannu".',
+		stockNotFound: 'Andha product unga store la illa. Store la irukura peyara sollunga.',
+		stockNotTracked: (label) =>
+			`"${label}" eppovum theeradhu nu set pannirukku, adhanala stock count illa. Product page la maathalam.`,
+		stockFailed:
+			'Sorry, stock maatha mudiyala. Thirumba try pannunga, illa Stock page la maathunga.'
 	}
 };
 
@@ -410,21 +524,86 @@ export function clipText(s: string, max: number): string {
 	return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), max - 20))}…`;
 }
 
-/** A button on a message. Its id says what it does and to which draft. */
+/**
+ * A button on a message. Its id says what it does, to which draft (or, for
+ * stock, which variant) and sometimes with what: "cat:{draft}:{category}",
+ * "stockadd:{variant}:{quantity}".
+ */
 export type WaButton = { id: string; title: string };
-export const WA_BUTTON_ACTIONS = ['publish', 'change', 'cancel', 'approve', 'decline'] as const;
+export const WA_BUTTON_ACTIONS = [
+	'publish',
+	'change',
+	'cancel',
+	'approve',
+	'decline',
+	'cat',
+	'catnew',
+	'catnone',
+	'newproduct',
+	'stockadd',
+	'stockset',
+	'stockless',
+	'stockno'
+] as const;
 export type WaButtonAction = (typeof WA_BUTTON_ACTIONS)[number];
+export const STOCK_ACTIONS = ['stockadd', 'stockset', 'stockless'] as const;
+export type StockAction = (typeof STOCK_ACTIONS)[number];
 
-export function readButton(id: string): { action: WaButtonAction; draftId: string } | null {
-	const m = /^(publish|change|cancel|approve|decline):([0-9a-f-]{36})$/i.exec(id);
-	return m ? { action: m[1]!.toLowerCase() as WaButtonAction, draftId: m[2]!.toLowerCase() } : null;
+const UUID_RE = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+export function readButton(
+	id: string
+): { action: WaButtonAction; id: string; arg: string | null } | null {
+	const m = new RegExp(`^([a-z]+):(${UUID_RE})(?::(${UUID_RE}|\\d{1,8}))?$`, 'i').exec(id);
+	if (!m || !(WA_BUTTON_ACTIONS as readonly string[]).includes(m[1]!.toLowerCase())) return null;
+	const action = m[1]!.toLowerCase() as WaButtonAction;
+	const arg = m[3]?.toLowerCase() ?? null;
+	// Each action takes its own kind of extra, or none.
+	const wants =
+		action === 'cat' ? 'uuid' : (STOCK_ACTIONS as readonly string[]).includes(action) ? 'n' : null;
+	if (
+		wants === 'uuid'
+			? !arg || !new RegExp(`^${UUID_RE}$`).test(arg)
+			: wants === 'n'
+				? !arg || !/^\d+$/.test(arg)
+				: arg
+	)
+		return null;
+	return { action, id: m[2]!.toLowerCase(), arg };
+}
+
+/** Which button a typed reply means: "2" is the second, "yes" the first. */
+export function pickButton(text: string, buttons: WaButton[]): WaButton | null {
+	const t = text.trim();
+	if (/^[1-9]$/.test(t)) return buttons[Number(t) - 1] ?? null;
+	const cmd = command(t);
+	if (cmd === 'yes') return buttons[0] ?? null;
+	const action = (b: WaButton) => readButton(b.id)?.action;
+	if (cmd === 'cancel')
+		return buttons.find((b) => ['cancel', 'stockno', 'decline'].includes(action(b) ?? '')) ?? null;
+	if (cmd === 'change') return buttons.find((b) => action(b) === 'change') ?? null;
+	return null;
+}
+
+/** The stock after a change, never below 0 or above the limit. */
+export function stockAfter(action: StockAction, from: number, qty: number): number {
+	const to = action === 'stockadd' ? from + qty : action === 'stockless' ? from - qty : qty;
+	return Math.min(10_000_000, Math.max(0, to));
 }
 
 // ---------------------------------------------------------------------------
 // What the AI read, and how it changes the product
 // ---------------------------------------------------------------------------
 
-export const WA_INTENTS = ['product', 'yes', 'change', 'cancel', 'other_product', 'other'] as const;
+export const WA_INTENTS = [
+	'product',
+	'stock',
+	'yes',
+	'change',
+	'cancel',
+	'other_product',
+	'other'
+] as const;
 export type WaIntent = (typeof WA_INTENTS)[number];
 
 /** What the AI read, before the server checks it. Numbers stay as written. */
@@ -443,6 +622,15 @@ export type WaReading = {
 	tags: string[];
 	seoTitle: string;
 	seoDescription: string;
+	/** A category idea when the merchant did not name one. */
+	categoryGuess: string;
+	/** The store product (its ref in the list sent) this is, if it is already there. */
+	existing: string;
+	/** The size, colour or other option the merchant named, for a product with several. */
+	variant: string;
+	/** For a stock change: add, remove or set, empty when not said. */
+	stockMode: '' | 'add' | 'remove' | 'set';
+	stockQty: string;
 };
 
 /** The AI's JSON, made safe to use. Null when it is not the shape asked for. */
@@ -481,7 +669,12 @@ export function parseReading(text: string): WaReading | null {
 					.slice(0, 5)
 			: [],
 		seoTitle: s('seoTitle', 70),
-		seoDescription: s('seoDescription', 200)
+		seoDescription: s('seoDescription', 200),
+		categoryGuess: s('categoryGuess', 60),
+		existing: s('existing', 10),
+		variant: s('variant', 80),
+		stockMode: (['add', 'remove', 'set'] as const).find((m) => m === r.stockMode) ?? '',
+		stockQty: s('stockQty', 20)
 	};
 }
 
@@ -532,12 +725,18 @@ export function mergeReading(f: WaFields, r: WaReading, c: MergeContext): WaFiel
 	if (r.name.length >= 2) out.name = r.name;
 	if (r.description) out.description = r.description;
 
-	if (r.category) {
-		const key = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+	// Only a category the merchant named, in their own words: otherwise it is
+	// a suggestion, and they choose from buttons.
+	if (r.categoryGuess) out.categoryGuess = r.categoryGuess;
+	const key = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+	// The answer to the category question counts in any language ("புடவை").
+	const answering = !f.existing && missingFields(f)[0] === 'category';
+	if (r.category && (answering || key(c.words).includes(key(r.category)))) {
 		const hit = c.categories.find((x) => key(x.name) === key(r.category));
 		out.categoryId = hit?.id ?? null;
 		out.newCategory = hit ? null : r.category;
-	}
+		out.categoryChosen = true;
+	} else if (r.category) out.categoryGuess = r.category;
 
 	const price = readAmount(r.price);
 	if (price !== null && price >= 1 && saidNumber(c.words, price))

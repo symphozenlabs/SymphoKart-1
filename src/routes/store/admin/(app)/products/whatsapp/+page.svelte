@@ -260,7 +260,9 @@
 	const examples = [
 		'Red cotton saree, price 1200, MRP 1500, 5 in stock',
 		'சிவப்பு காட்டன் சேலை, விலை 1200, 5 இருக்கு',
-		'Red cotton saree, vilai 1200, stock la 5 irukku'
+		'Red cotton saree, vilai 1200, stock la 5 irukku',
+		'Red cotton saree 10 more came',
+		'Red saree 2 sold aachu'
 	];
 </script>
 
@@ -546,7 +548,7 @@
 						>
 							3
 						</span>
-						Answer anything the assistant asks. It never guesses a price or stock.
+						Answer anything the assistant asks, and choose the category. It never guesses a price or stock.
 					</li>
 					<li class="flex gap-2.5">
 						<span
@@ -579,8 +581,9 @@
 					{/each}
 				</ul>
 				<p class="mt-3 text-meta text-ink-mute">
-					Reply 1 to put it in the store, 2 to change something, 3 to cancel. The listing is always
-					written in English.
+					Reply with a button's number, or tap it. A product already in the store is added to its
+					stock, and stock changes by chat apply when you tap. The listing is always written in
+					English.
 				</p>
 			</div>
 		</aside>

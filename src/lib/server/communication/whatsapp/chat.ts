@@ -301,3 +301,51 @@ export async function approvalCount(storeId: string): Promise<number> {
 		.where(and(eq(whatsappDrafts.storeId, storeId), eq(whatsappDrafts.status, 'owner')));
 	return row?.n ?? 0;
 }
+
+/**
+ * The newest message from the bot that still has buttons, so a typed "1"
+ * means its first button.
+ */
+export async function latestButtons(storeId: string, userId: string) {
+	const [row] = await db
+		.select({ id: whatsappMessages.id, buttons: whatsappMessages.buttons })
+		.from(whatsappMessages)
+		.where(
+			and(
+				eq(whatsappMessages.storeId, storeId),
+				eq(whatsappMessages.merchantUserId, userId),
+				eq(whatsappMessages.direction, 'out'),
+				sql`jsonb_array_length(${whatsappMessages.buttons}) > 0`
+			)
+		)
+		.orderBy(desc(whatsappMessages.createdAt))
+		.limit(1);
+	return row ?? null;
+}
+
+/**
+ * Takes a button off the person's own chat, with the rest of its message's
+ * buttons. The clearing is one statement that still needs the button there,
+ * so a double tap, or a tap and a typed "1", act once.
+ * Returns all the buttons the message had, or null when this one was already
+ * used (or never there).
+ */
+export async function claimButton(storeId: string, userId: string, id: string) {
+	const has = and(
+		eq(whatsappMessages.storeId, storeId),
+		eq(whatsappMessages.merchantUserId, userId),
+		sql`${whatsappMessages.buttons} @> ${JSON.stringify([{ id }])}::jsonb`
+	);
+	const [msg] = await db
+		.select({ id: whatsappMessages.id, buttons: whatsappMessages.buttons })
+		.from(whatsappMessages)
+		.where(has)
+		.limit(1);
+	if (!msg?.buttons.some((b) => b.id === id)) return null;
+	const rows = await db
+		.update(whatsappMessages)
+		.set({ buttons: [] })
+		.where(and(eq(whatsappMessages.id, msg.id), has))
+		.returning({ id: whatsappMessages.id });
+	return rows.length ? msg.buttons : null;
+}

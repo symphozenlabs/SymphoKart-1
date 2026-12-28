@@ -26,33 +26,47 @@ import { hsnItemName, hsnItemsFor } from '$lib/tenant/hsn-rates';
 import type { MerchantAccess } from '$lib/identity/merchant-access';
 import {
 	askText,
+	clipText,
 	command,
 	emptyFields,
 	isWaLanguage,
 	mergeReading,
 	missingFields,
+	pickButton,
 	previewText,
+	readAmount,
 	readButton,
+	saidNumber,
 	scriptLanguage,
+	stockAfter,
 	wavSeconds,
+	STOCK_ACTIONS,
 	WA_AUDIO_MAX_BYTES,
 	WA_AUDIO_MAX_SECONDS,
+	WA_LANGUAGES,
+	WA_OPEN,
 	WA_PHOTOS_TO_AI,
 	WA_TEXT_MAX,
 	WORDS,
+	type StockAction,
 	type WaButton,
+	type WaButtonAction,
 	type WaFields,
-	type WaLanguage
+	type WaLanguage,
+	type WaMissing,
+	type WaReading
 } from '$lib/commerce/whatsapp';
 import { readMessage } from './ai';
 import {
 	addMessage,
+	claimButton,
 	claimDraft,
 	clearButtons,
 	draftWords,
 	forgetPhotos,
 	getDraft,
 	lastLanguage,
+	latestButtons,
 	openDraft,
 	personName,
 	setMessage,
@@ -61,6 +75,15 @@ import {
 	updateDraft
 } from './chat';
 import { dropMadeCategory, dropPhotos, saveDraftAsProduct } from './publish';
+import {
+	changeStock,
+	itemsForAi,
+	pickVariant,
+	storeItems,
+	variantNow,
+	type StoreItem,
+	type StoreVariant
+} from './stock';
 
 export type WaSender = { storeId: string; userId: string; access: MerchantAccess };
 
@@ -74,8 +97,11 @@ export type WaIncoming =
 const AI_PHOTO_BYTES = 3_500_000;
 const AI_PHOTOS_TOTAL = 8_000_000;
 
+/** Who may use the assistant: the people who can add products in the admin. */
+const CAN_USE: MerchantAccess[] = ['owner', 'manager', 'catalog'];
+
 export async function receive(who: WaSender, msg: WaIncoming): Promise<void> {
-	if (who.access === 'support') return;
+	if (!CAN_USE.includes(who.access)) return;
 	if (msg.type === 'image') return onPhoto(who, msg.bytes);
 	if (msg.type === 'audio') return onVoice(who, msg.bytes);
 	if (msg.type === 'button') return onButton(who, msg.id);
@@ -116,12 +142,10 @@ async function onPhoto(who: WaSender, bytes: Uint8Array<ArrayBuffer>) {
 	const now = { ...draft, photos };
 	const f = draft.fields as WaFields;
 	if (draft.status === 'review') return showPreview(who, now);
-	if (draft.status === 'asking')
-		return void (await reply(
-			who,
-			`${w.photosSoFar(photos.length)}\n\n${askText(lang, missingFields(f))}`,
-			draft.id
-		));
+	if (draft.status === 'asking') {
+		await reply(who, w.photosSoFar(photos.length), draft.id);
+		return askAgain(who, now);
+	}
 	await reply(
 		who,
 		photos.length === 1 && !f.name ? w.photoFirst : w.photosSoFar(photos.length),
@@ -143,15 +167,32 @@ async function onText(who: WaSender, raw: string) {
 		draftId: draft?.id
 	});
 
-	const cmd = command(text);
-	if (cmd && draft) {
-		if (cmd === 'cancel') return cancel(who, draft);
-		if (cmd === 'change') return void (await reply(who, WORDS[lang].changeWhat, draft.id));
-		if (draft.status === 'review') return confirm(who, draft);
-		return askAgain(who, draft);
+	// A number is an answer when a price or a stock count was asked for.
+	const answer = /^\d+$/.test(text) && !!draft && wantsNumber(draft);
+	if (!answer) {
+		// "1", "yes" or "cancel" mean a button on the last message that has them.
+		const last = await latestButtons(who.storeId, who.userId);
+		const picked = last ? pickButton(text, last.buttons) : null;
+		if (picked) return onButton(who, picked.id, false);
+
+		const cmd = command(text);
+		if (cmd && draft) {
+			if (cmd === 'cancel') return cancel(who, draft);
+			if (cmd === 'change') return void (await reply(who, WORDS[lang].changeWhat, draft.id));
+			if (draft.status === 'review') return confirm(who, draft);
+			return askAgain(who, draft);
+		}
+		if (cmd) return void (await reply(who, WORDS[lang].unclear));
 	}
-	if (cmd) return void (await reply(who, WORDS[lang].unclear));
 	return understand(who, draft, lang, { text, audio: null, messageId });
+}
+
+const NUMBER_ASKS: WaMissing[] = ['name', 'price', 'stock'];
+
+/** The draft is waiting for a price or a stock count. */
+function wantsNumber(draft: WhatsappDraft) {
+	const missing = missingFields(draft.fields as WaFields);
+	return missing.includes('price') || missing.includes('stock');
 }
 
 async function onVoice(who: WaSender, bytes: Uint8Array<ArrayBuffer>) {
@@ -172,40 +213,151 @@ async function onVoice(who: WaSender, bytes: Uint8Array<ArrayBuffer>) {
 	return understand(who, draft, lang, { text: '', audio, messageId });
 }
 
-async function onButton(who: WaSender, id: string) {
+const isStockAction = (a: WaButtonAction): a is StockAction =>
+	(STOCK_ACTIONS as readonly string[]).includes(a);
+
+/**
+ * The language a message's buttons were written in, so the answer to a tap
+ * matches it: a stock change has no draft to remember the language.
+ */
+function buttonsLanguage(buttons: WaButton[]): WaLanguage | null {
+	const fixed = (l: WaLanguage) => {
+		const w = WORDS[l];
+		return [w.stockNo, w.newProduct, w.noCategory, ...Object.values(w.buttons)];
+	};
+	for (const b of buttons) {
+		const langs = WA_LANGUAGES.filter((l) => fixed(l).includes(b.title));
+		if (langs.length === 1) return langs[0]!;
+	}
+	return null;
+}
+
+/**
+ * A tapped button, or a typed reply that picked one (echo false: the typed
+ * text is already in the chat). Each button acts once.
+ */
+async function onButton(who: WaSender, id: string, echo = true) {
 	const b = readButton(id);
 	if (!b) return;
-	const draft = await getDraft(who.storeId, b.draftId);
-	const lang = draft ? lang_(draft) : await lastLanguage(who.storeId, who.userId);
-	const w = WORDS[lang];
-	const owner = b.action === 'approve' || b.action === 'decline';
-	if (!draft || (!owner && draft.createdBy !== who.userId))
-		return void (await reply(who, w.handled));
+	const { storeId, userId } = who;
+	const open = await openDraft(storeId, userId);
+	const had = await claimButton(storeId, userId, id);
+	const myLang =
+		(had && buttonsLanguage(had)) || (open ? lang_(open) : await lastLanguage(storeId, userId));
+	const title = had?.find((x) => x.id === id)?.title;
+	if (!title) return void (await reply(who, WORDS[myLang].handled, open?.id));
 
+	const stock = isStockAction(b.action) || b.action === 'stockno';
 	// What the person tapped shows in the chat, as WhatsApp shows a quick reply.
-	const myLang = owner ? await lastLanguage(who.storeId, who.userId) : lang;
-	await addMessage(who.storeId, who.userId, {
-		direction: 'in',
-		body: WORDS[myLang].buttons[b.action],
-		draftId: draft.id
-	});
+	if (echo)
+		await addMessage(storeId, userId, {
+			direction: 'in',
+			body: title,
+			draftId: stock ? open?.id : b.id
+		});
+
+	if (b.action === 'stockno') return void (await reply(who, WORDS[myLang].stockKept, open?.id));
+	if (isStockAction(b.action)) return applyStock(who, myLang, b.id, b.action, Number(b.arg));
+
+	const draft = await getDraft(storeId, b.id);
+	const owner = b.action === 'approve' || b.action === 'decline';
+	if (!draft || (!owner && draft.createdBy !== userId))
+		return void (await reply(who, WORDS[myLang].handled));
 
 	if (owner) {
 		if (who.access !== 'owner') return void (await reply(who, WORDS[myLang].notOwner, draft.id));
 		const done =
 			b.action === 'approve'
-				? await approveDraft(who.storeId, who.userId, draft.id)
-				: await declineDraft(who.storeId, who.userId, draft.id);
+				? await approveDraft(storeId, userId, draft.id)
+				: await declineDraft(storeId, userId, draft.id);
 		if (!done) await reply(who, WORDS[myLang].handled, draft.id);
 		return;
 	}
-	if (b.action === 'cancel') return cancel(who, draft);
-	if (b.action === 'change') {
-		if (draft.status !== 'review') return void (await reply(who, w.handled, draft.id));
-		return void (await reply(who, w.changeWhat, draft.id));
+
+	const w = WORDS[lang_(draft)];
+	if (!(WA_OPEN as string[]).includes(draft.status))
+		return void (await reply(who, w.handled, draft.id));
+	const f = draft.fields as WaFields;
+	switch (b.action) {
+		case 'cancel':
+			return cancel(who, draft);
+		case 'change':
+			if (draft.status !== 'review') return void (await reply(who, w.handled, draft.id));
+			return void (await reply(who, w.changeWhat, draft.id));
+		case 'publish':
+			if (draft.status !== 'review') return void (await reply(who, w.handled, draft.id));
+			return confirm(who, draft);
+		case 'cat': {
+			const cats = await categoryOptions(storeId);
+			if (!cats.some((c) => c.id === b.arg)) return void (await reply(who, w.handled, draft.id));
+			return saveFields(who, draft, {
+				...f,
+				categoryId: b.arg,
+				newCategory: null,
+				categoryChosen: true
+			});
+		}
+		case 'catnew':
+			if (!f.categoryGuess) return void (await reply(who, w.handled, draft.id));
+			return saveFields(who, draft, {
+				...f,
+				categoryId: null,
+				newCategory: f.categoryGuess,
+				categoryChosen: true
+			});
+		case 'catnone':
+			return saveFields(who, draft, {
+				...f,
+				categoryId: null,
+				newCategory: null,
+				categoryChosen: true
+			});
+		case 'newproduct':
+			return saveFields(who, draft, { ...f, existing: null, notExisting: true });
 	}
-	if (draft.status !== 'review') return void (await reply(who, w.handled, draft.id));
-	return confirm(who, draft);
+}
+
+/** A stock button: change the stock, and close a draft that was this product. */
+async function applyStock(
+	who: WaSender,
+	lang: WaLanguage,
+	variantId: string,
+	action: StockAction,
+	qty: number
+) {
+	const { storeId, userId } = who;
+	const w = WORDS[lang];
+	const done = await changeStock(storeId, userId, variantId, action, qty);
+	const open = await openDraft(storeId, userId);
+	if (!done) {
+		const v = await variantNow(storeId, variantId);
+		const why = v && !v.trackInventory ? w.stockNotTracked(v.label) : w.stockFailed;
+		return void (await reply(who, why, open?.id));
+	}
+	// The product being added turned out to be this one: nothing more to add.
+	if (open && (open.fields as WaFields).existing?.productId === done.productId) {
+		const closed = await claimDraft(storeId, open.id, open.status, 'cancelled');
+		if (closed) {
+			await clearButtons(storeId, open.id);
+			await dropPhotos(storeId, closed);
+		}
+	}
+	await reply(who, w.stockDone(done.label, done.stock));
+}
+
+/** Saves the draft's details and asks for what is still missing, or shows the preview. */
+async function saveFields(
+	who: WaSender,
+	draft: WhatsappDraft,
+	fields: WaFields,
+	language?: WaLanguage
+) {
+	const status = missingFields(fields).length ? 'asking' : 'review';
+	const lang = language ?? lang_(draft);
+	await updateDraft(who.storeId, draft.id, { fields, language: lang, status });
+	const updated = { ...draft, fields, language: lang, status };
+	if (status === 'review') return showPreview(who, updated);
+	return askAgain(who, updated);
 }
 
 // ---------------------------------------------------------------------------
@@ -225,11 +377,12 @@ async function understand(
 	if (!took) return void (await reply(who, w.limit, draft?.id));
 
 	const fields = (draft?.fields as WaFields | undefined) ?? emptyFields();
-	const [cats, inUse, includesGst, photos] = await Promise.all([
+	const [cats, inUse, includesGst, photos, items] = await Promise.all([
 		categoryOptions(storeId),
 		hsnInUse(storeId),
 		pricesIncludeGst(storeId),
-		aiPhotos(draft)
+		aiPhotos(draft),
+		storeItems(storeId)
 	]);
 	const categoryName = cats.find((c) => c.id === fields.categoryId)?.name ?? fields.newCategory;
 	const hsn = hsnChoices(`${categoryName ?? ''} ${fields.name ?? ''} ${input.text}`, inUse.rates);
@@ -243,7 +396,8 @@ async function understand(
 			fields,
 			categoryName,
 			categories: cats.map((c) => c.name),
-			hsn
+			hsn,
+			products: itemsForAi(items)
 		});
 	} catch (err) {
 		await returnChat(storeId, took.month);
@@ -257,7 +411,7 @@ async function understand(
 		return void (await reply(who, w.busy, draft?.id));
 	}
 
-	const r = answer.reading;
+	let r = answer.reading;
 	// "0902" or "5" says nothing about the language: keep the one in use.
 	const worded = !!input.audio || /\p{L}/u.test(input.text);
 	const now = (worded && r.language) || lang;
@@ -267,6 +421,12 @@ async function understand(
 	if (draft && r.intent === 'change')
 		return void (await reply(who, WORDS[now].changeWhat, draft.id));
 	if (draft?.status === 'review' && r.intent === 'yes') return confirm(who, draft);
+	// Photos then "5 packets" of a product already in the store: offer to add
+	// them to it (or make a new product), not a bare stock change.
+	if (r.intent === 'stock' && r.existing && draft && !fields.name && !fields.existing)
+		r = { ...r, intent: 'product', stock: r.stockQty };
+	if (r.intent === 'stock')
+		return handleStock(who, draft, now, r, input.audio ? r.heard : input.text, items);
 	if (draft && fields.name && r.intent === 'other_product')
 		return void (await reply(who, WORDS[now].finishFirst(fields.name), draft.id));
 	if (
@@ -289,12 +449,92 @@ async function understand(
 		storeRates: inUse.rates,
 		includesGst
 	});
-	const missing = missingFields(next);
-	const status = missing.length ? 'asking' : 'review';
-	await updateDraft(storeId, d.id, { fields: next, language: now, status });
-	const updated = { ...d, fields: next, language: now, status };
-	if (status === 'review') return showPreview(who, updated);
-	return askAgain(who, updated);
+
+	// Already in the store: offer to add to its stock instead of a second copy.
+	const item = r.existing ? items.find((i) => i.ref === r.existing) : undefined;
+	if (item && r.intent === 'product' && !next.existing && !next.notExisting)
+		next.existing = {
+			productId: item.productId,
+			name: item.name,
+			variantId: pickVariant(item, r.variant)?.id ?? null
+		};
+	else if (next.existing && !next.existing.variantId && r.variant) {
+		const same = items.find((i) => i.productId === next.existing!.productId);
+		const v = same ? pickVariant(same, r.variant) : null;
+		if (v) next.existing = { ...next.existing, variantId: v.id };
+	}
+	return saveFields(who, d, next, now);
+}
+
+const variantLabel = (item: StoreItem, v: StoreVariant) =>
+	v.label ? `${item.name} · ${v.label}` : item.name;
+
+/**
+ * "Cotton saree stock 20", "5 more came", "2 sold": the stock of a product
+ * already in the store. Nothing changes until the merchant taps a button.
+ */
+async function handleStock(
+	who: WaSender,
+	draft: WhatsappDraft | null,
+	lang: WaLanguage,
+	r: WaReading,
+	words: string,
+	items: StoreItem[]
+) {
+	const w = WORDS[lang];
+	const did = draft?.id;
+	const item = items.find((i) => i.ref === r.existing);
+	if (!item) return void (await reply(who, w.stockNotFound, did));
+	const tracked = item.variants.filter((v) => v.trackInventory);
+	const v = pickVariant(item, r.variant);
+	if (!tracked.length || (v && !v.trackInventory))
+		return void (await reply(who, w.stockNotTracked(v ? variantLabel(item, v) : item.name), did));
+
+	const qty = readAmount(r.stockQty);
+	if (
+		qty === null ||
+		!Number.isInteger(qty) ||
+		qty < 0 ||
+		qty > 10_000_000 ||
+		!saidNumber(words, qty)
+	) {
+		const now = (v ? [v] : tracked).map((x) => w.stockNow(variantLabel(item, x), x.stock));
+		return void (await reply(who, `${now.join('\n')}\n\n${w.stockHow}`, did));
+	}
+
+	const modes: StockAction[] =
+		r.stockMode === 'add'
+			? ['stockadd']
+			: r.stockMode === 'remove'
+				? ['stockless']
+				: r.stockMode === 'set'
+					? ['stockset']
+					: ['stockadd', 'stockset'];
+	const button = (x: StoreVariant, m: StockAction, prefix = ''): WaButton => {
+		const to = stockAfter(m, x.stock, qty);
+		const title =
+			m === 'stockadd'
+				? w.stockAdd(qty, to)
+				: m === 'stockless'
+					? w.stockLess(qty, to)
+					: w.stockSet(qty);
+		return { id: `${m}:${x.id}:${qty}`, title: `${prefix}${title}` };
+	};
+
+	if (v) {
+		const ask = modes.length > 1 ? `\n\n${w.stockAddOrSet}` : '';
+		return void (await reply(who, `${w.stockNow(variantLabel(item, v), v.stock)}${ask}`, did, [
+			...modes.map((m) => button(v, m)),
+			{ id: `stockno:${v.id}`, title: w.stockNo }
+		]));
+	}
+	// Several sizes or colours and none named: one button for each.
+	const shown = tracked.slice(0, modes.length > 1 ? 4 : 8);
+	const list = tracked.map((x) => `${x.label}: ${x.stock}`).join('\n');
+	await reply(who, `${w.stockWhich(item.name)}\n${list}`, did, [
+		...shown.flatMap((x) => modes.map((m) => button(x, m, `${x.label}: `))),
+		{ id: `stockno:${shown[0]!.id}`, title: w.stockNo }
+	]);
 }
 
 /** HSN codes for this kind of product, plus the ones the store already uses. */
@@ -337,20 +577,110 @@ const lang_ = (d: WhatsappDraft): WaLanguage => (isWaLanguage(d.language) ? d.la
 /** What is still missing, or the preview when nothing is. */
 async function askAgain(who: WaSender, draft: WhatsappDraft) {
 	const lang = lang_(draft);
+	const w = WORDS[lang];
 	const f = draft.fields as WaFields;
 	const missing = missingFields(f);
 	if (!missing.length) return showPreview(who, draft);
-	if (!f.name && !draft.photos.length)
-		return void (await reply(who, WORDS[lang].unclear, draft.id));
-	let body = askText(lang, missing);
-	if (missing.includes('hsn')) {
+	await clearButtons(who.storeId, draft.id);
+
+	if (f.existing) {
+		const item = await existingItem(who, draft);
+		if (!item) return;
+		const v = item.variants.find((x) => x.id === f.existing!.variantId);
+		const stock = (v ? [v] : item.variants.filter((x) => x.trackInventory)).reduce(
+			(n, x) => n + x.stock,
+			0
+		);
+		return void (await reply(who, w.existsAsk(item.name, stock), draft.id, [
+			{ id: `newproduct:${draft.id}`, title: w.newProduct },
+			{ id: `cancel:${draft.id}`, title: w.buttons.cancel }
+		]));
+	}
+	if (!f.name && !draft.photos.length) return void (await reply(who, w.unclear, draft.id));
+
+	// One step at a time: name, price and stock; then the category; then tax.
+	const first = missing.filter((m) => NUMBER_ASKS.includes(m));
+	const asked = first.length
+		? first
+		: missing.includes('category')
+			? ['category' as const]
+			: missing;
+	let body = askText(lang, asked);
+	if (asked.includes('hsn')) {
 		const cats = f.categoryId ? await categoryOptions(who.storeId) : [];
 		const cat = cats.find((c) => c.id === f.categoryId)?.name ?? f.newCategory ?? '';
 		const maybe = hsnItemsFor(`${cat} ${f.name ?? ''}`, 3);
 		if (maybe.length)
-			body += `\n\n${WORDS[lang].maybe}\n${maybe.map((m) => `${m.code} – ${m.item}`).join('\n')}`;
+			body += `\n\n${w.maybe}\n${maybe.map((m) => `${m.code} – ${m.item}`).join('\n')}`;
 	}
-	await reply(who, body, draft.id);
+	const buttons = asked.includes('category') ? await categoryButtons(who, draft) : undefined;
+	await reply(who, body, draft.id, buttons);
+}
+
+/** The store's categories (the AI's idea first), a new one it suggests, or none. */
+async function categoryButtons(who: WaSender, draft: WhatsappDraft): Promise<WaButton[]> {
+	const w = WORDS[lang_(draft)];
+	const f = draft.fields as WaFields;
+	const key = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+	const cats = await categoryOptions(who.storeId);
+	const guess = f.categoryGuess?.trim() || null;
+	const hit = guess ? cats.find((c) => key(c.name) === key(guess)) : undefined;
+	const list = hit ? [hit, ...cats.filter((c) => c.id !== hit.id)] : cats;
+	return [
+		...(guess && !hit
+			? [{ id: `catnew:${draft.id}`, title: clipText(w.newCategoryButton(guess), 40) }]
+			: []),
+		...list
+			.slice(0, 8)
+			.map((c) => ({ id: `cat:${draft.id}:${c.id}`, title: clipText(c.name, 40) })),
+		{ id: `catnone:${draft.id}`, title: w.noCategory }
+	];
+}
+
+/**
+ * The store product a draft turned out to be. When it has since been deleted
+ * or archived, the draft goes on as a new product and the next question is asked.
+ */
+async function existingItem(who: WaSender, draft: WhatsappDraft) {
+	const f = draft.fields as WaFields;
+	const item = (await storeItems(who.storeId)).find((i) => i.productId === f.existing?.productId);
+	if (item) return item;
+	await saveFields(who, draft, { ...f, existing: null, notExisting: true });
+	return null;
+}
+
+/** "Already in your store": add to its stock, set it, or it is a new product after all. */
+async function showExistingOffer(who: WaSender, draft: WhatsappDraft) {
+	const w = WORDS[lang_(draft)];
+	const f = draft.fields as WaFields;
+	const item = await existingItem(who, draft);
+	if (!item) return;
+	const qty = f.stock ?? 0;
+	const after = (x: StoreVariant, m: StockAction) => stockAfter(m, x.stock, qty);
+	const other = [
+		{ id: `newproduct:${draft.id}`, title: w.newProduct },
+		{ id: `cancel:${draft.id}`, title: w.buttons.cancel }
+	];
+	const v = item.variants.find((x) => x.id === f.existing!.variantId);
+	if (v && !v.trackInventory)
+		return void (await reply(who, w.stockNotTracked(variantLabel(item, v)), draft.id, other));
+	if (v)
+		return void (await reply(who, w.existsOffer(variantLabel(item, v), v.stock), draft.id, [
+			{ id: `stockadd:${v.id}:${qty}`, title: w.stockAdd(qty, after(v, 'stockadd')) },
+			{ id: `stockset:${v.id}:${qty}`, title: w.stockSet(qty) },
+			...other
+		]));
+	const tracked = item.variants.filter((x) => x.trackInventory);
+	if (!tracked.length)
+		return void (await reply(who, w.stockNotTracked(item.name), draft.id, other));
+	const list = tracked.map((x) => `${x.label}: ${x.stock}`).join('\n');
+	await reply(who, `${w.existsWhich(item.name)}\n${list}`, draft.id, [
+		...tracked.slice(0, 8).map((x) => ({
+			id: `stockadd:${x.id}:${qty}`,
+			title: `${x.label}: ${w.stockAdd(qty, after(x, 'stockadd'))}`
+		})),
+		...other
+	]);
 }
 
 async function preview(storeId: string, draft: WhatsappDraft, lang: WaLanguage, photoLine = true) {
@@ -370,6 +700,7 @@ async function showPreview(who: WaSender, draft: WhatsappDraft) {
 	const lang = lang_(draft);
 	const w = WORDS[lang];
 	await clearButtons(who.storeId, draft.id);
+	if ((draft.fields as WaFields).existing) return showExistingOffer(who, draft);
 	await reply(
 		who,
 		`${w.preview}\n\n${await preview(who.storeId, draft, lang)}\n\n${w.choose}`,
@@ -396,6 +727,8 @@ async function confirm(who: WaSender, draft: WhatsappDraft) {
 	const { storeId } = who;
 	const lang = lang_(draft);
 	const w = WORDS[lang];
+	// A product already in the store is never saved twice: its offer asks again.
+	if ((draft.fields as WaFields).existing) return showPreview(who, draft);
 	const isOwner = who.access === 'owner';
 	const claimed = await claimDraft(storeId, draft.id, 'review', isOwner ? 'published' : 'owner');
 	if (!claimed) return void (await reply(who, w.handled, draft.id));

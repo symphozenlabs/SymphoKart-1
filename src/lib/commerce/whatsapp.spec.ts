@@ -6,6 +6,7 @@ import {
 	mergeReading,
 	missingFields,
 	parseReading,
+	pickButton,
 	previewText,
 	rateFor,
 	readAmount,
@@ -15,6 +16,7 @@ import {
 	saidRate,
 	scriptLanguage,
 	skuFor,
+	stockAfter,
 	wavSeconds,
 	WORDS,
 	type MergeContext,
@@ -36,6 +38,11 @@ const reading = (over: Partial<WaReading> = {}): WaReading => ({
 	tags: [],
 	seoTitle: '',
 	seoDescription: '',
+	categoryGuess: '',
+	existing: '',
+	variant: '',
+	stockMode: '',
+	stockQty: '',
 	...over
 });
 
@@ -94,10 +101,42 @@ describe('commands', () => {
 	});
 	it('reads button ids', () => {
 		const id = '0f6c1a1e-6d55-4a59-9a43-8f0b3a1c2d3e';
-		expect(readButton(`publish:${id}`)).toEqual({ action: 'publish', draftId: id });
+		expect(readButton(`publish:${id}`)).toEqual({ action: 'publish', id, arg: null });
 		expect(readButton(`approve:${id}`)?.action).toBe('approve');
 		expect(readButton('publish:nope')).toBeNull();
 		expect(readButton(`delete:${id}`)).toBeNull();
+	});
+	it('reads buttons that carry a category or a quantity, and only those', () => {
+		const id = '0f6c1a1e-6d55-4a59-9a43-8f0b3a1c2d3e';
+		const cat = '1b2c3d4e-5f60-4a71-8b92-a3b4c5d6e7f8';
+		expect(readButton(`cat:${id}:${cat}`)).toEqual({ action: 'cat', id, arg: cat });
+		expect(readButton(`cat:${id}`)).toBeNull();
+		expect(readButton(`cat:${id}:12`)).toBeNull();
+		expect(readButton(`stockadd:${id}:12`)).toEqual({ action: 'stockadd', id, arg: '12' });
+		expect(readButton(`stockset:${id}`)).toBeNull();
+		expect(readButton(`stockless:${id}:${cat}`)).toBeNull();
+		expect(readButton(`publish:${id}:5`)).toBeNull();
+		expect(readButton(`stockno:${id}`)?.action).toBe('stockno');
+	});
+	it('picks a button from a typed reply', () => {
+		const id = '0f6c1a1e-6d55-4a59-9a43-8f0b3a1c2d3e';
+		const buttons = [
+			{ id: `stockadd:${id}:5`, title: 'Add 5 → 12' },
+			{ id: `stockset:${id}:5`, title: 'Set to 5' },
+			{ id: `stockno:${id}`, title: 'No change' }
+		];
+		expect(pickButton('2', buttons)?.title).toBe('Set to 5');
+		expect(pickButton('yes', buttons)?.title).toBe('Add 5 → 12');
+		expect(pickButton('வேண்டாம்', buttons)?.title).toBe('No change');
+		expect(pickButton('4', buttons)).toBeNull();
+		expect(pickButton('red saree', buttons)).toBeNull();
+		expect(pickButton('change', buttons)).toBeNull();
+	});
+	it('works out the stock after a change, never below 0', () => {
+		expect(stockAfter('stockadd', 7, 5)).toBe(12);
+		expect(stockAfter('stockset', 7, 5)).toBe(5);
+		expect(stockAfter('stockless', 3, 5)).toBe(0);
+		expect(stockAfter('stockadd', 9_999_999, 5)).toBe(10_000_000);
 	});
 	it('spots Tamil script', () => {
 		expect(scriptLanguage('சேலை 1200')).toBe('ta');
@@ -107,10 +146,27 @@ describe('commands', () => {
 
 describe('missing details', () => {
 	it('asks for everything on an empty product', () => {
-		expect(missingFields(emptyFields())).toEqual(['name', 'price', 'stock', 'hsn']);
+		expect(missingFields(emptyFields())).toEqual(['name', 'price', 'stock', 'category', 'hsn']);
+	});
+	it('asks for the category until the merchant chose one, or none', () => {
+		const f = { ...emptyFields(), name: 'Tea', pricePaise: 10000, stock: 3, hsn: '0902' };
+		expect(missingFields({ ...f, gstRateBp: 500 })).toEqual(['category']);
+		expect(missingFields({ ...f, gstRateBp: 500, categoryChosen: true })).toEqual([]);
+	});
+	it('only asks how many for a product already in the store', () => {
+		const existing = { productId: 'p1', name: 'Tea', variantId: null };
+		expect(missingFields({ ...emptyFields(), existing })).toEqual(['stock']);
+		expect(missingFields({ ...emptyFields(), existing, stock: 4 })).toEqual([]);
 	});
 	it('asks for the GST rate only once the HSN code is known', () => {
-		const f = { ...emptyFields(), name: 'Tea', pricePaise: 10000, stock: 3, hsn: '9999' };
+		const f = {
+			...emptyFields(),
+			name: 'Tea',
+			pricePaise: 10000,
+			stock: 3,
+			hsn: '9999',
+			categoryChosen: true
+		};
 		expect(missingFields(f)).toEqual(['hsn']);
 		expect(missingFields({ ...f, hsn: '0902' })).toEqual(['gst']);
 		expect(missingFields({ ...f, hsn: '0902', gstRateBp: 500 })).toEqual([]);
@@ -156,11 +212,28 @@ describe('merging what the AI read', () => {
 		expect(f).toMatchObject({ name: 'Tea', pricePaise: 25000, stock: 4 });
 	});
 	it('matches an existing category, else suggests a new one', () => {
-		expect(mergeReading(emptyFields(), reading({ category: 'sarees' }), ctx('')).categoryId).toBe(
-			'c1'
-		);
-		const f = mergeReading(emptyFields(), reading({ category: 'Kurtis' }), ctx(''));
-		expect(f).toMatchObject({ categoryId: null, newCategory: 'Kurtis' });
+		expect(
+			mergeReading(emptyFields(), reading({ category: 'sarees' }), ctx('put it in sarees'))
+				.categoryId
+		).toBe('c1');
+		const f = mergeReading(emptyFields(), reading({ category: 'Kurtis' }), ctx('kurtis section'));
+		expect(f).toMatchObject({ categoryId: null, newCategory: 'Kurtis', categoryChosen: true });
+	});
+	it('takes a category the merchant did not say only as a suggestion', () => {
+		const f = mergeReading(emptyFields(), reading({ category: 'Tea' }), ctx('assam 250g pack'));
+		expect(f).toMatchObject({ categoryId: null, newCategory: null, categoryGuess: 'Tea' });
+		const g = mergeReading(emptyFields(), reading({ category: 'Sarees' }), ctx('red saree'));
+		expect(g.categoryChosen).toBeFalsy();
+	});
+	it('takes the answer to the category question in any language', () => {
+		const asked = { ...emptyFields(), name: 'Saree', pricePaise: 120000, stock: 4 };
+		const f = mergeReading(asked, reading({ category: 'Sarees' }), ctx('புடவை'));
+		expect(f).toMatchObject({ categoryId: 'c1', categoryChosen: true });
+	});
+	it('keeps the AI category idea apart: only the merchant chooses', () => {
+		const f = mergeReading(emptyFields(), reading({ categoryGuess: 'Sarees' }), ctx(''));
+		expect(f).toMatchObject({ categoryId: null, newCategory: null, categoryGuess: 'Sarees' });
+		expect(f.categoryChosen).toBeFalsy();
 	});
 	it('takes an HSN code from the list or the merchant, never one made up', () => {
 		expect(mergeReading(emptyFields(), reading({ hsn: '5208' }), ctx('')).hsn).toBe('5208');
