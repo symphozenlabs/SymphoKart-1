@@ -3,7 +3,7 @@ import { requireMerchant } from '$lib/server/identity/guards';
 import { geminiReady } from '$lib/server/ai/gemini';
 import { storageMode } from '$lib/server/storage/objects';
 import { chatLines, waitingForOwner } from '$lib/server/communication/whatsapp/chat';
-import { receive, type WaIncoming } from '$lib/server/communication/whatsapp/assistant';
+import { greet, receive, type WaIncoming } from '$lib/server/communication/whatsapp/assistant';
 import { MAX_IMAGE_BYTES } from '$lib/commerce/images';
 import { WA_AUDIO_MAX_BYTES, WA_TEXT_MAX } from '$lib/commerce/whatsapp';
 import type { Actions, PageServerLoad } from './$types';
@@ -17,10 +17,15 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 	if (user.access === 'support')
 		error(403, 'The WhatsApp chat is not shown during a support visit.');
 	depends('app:whatsapp');
-	const [lines, waiting] = await Promise.all([
+	let [lines, waiting] = await Promise.all([
 		chatLines(store.id, user.id),
 		user.access === 'owner' ? waitingForOwner(store.id) : Promise.resolve([])
 	]);
+	// The first visit opens with the assistant's hello and what it can do.
+	if (!lines.length && user.access) {
+		await greet({ storeId: store.id, userId: user.id, access: user.access });
+		lines = await chatLines(store.id, user.id);
+	}
 	return {
 		lines,
 		waiting: waiting.map((w) => ({ ...w, at: w.at.toISOString() })),

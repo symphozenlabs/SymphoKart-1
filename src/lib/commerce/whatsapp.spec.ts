@@ -3,9 +3,12 @@ import {
 	askText,
 	command,
 	emptyFields,
+	greeting,
 	mergeReading,
 	missingFields,
+	numberAnswer,
 	parseReading,
+	plainNumber,
 	pickButton,
 	previewText,
 	rateFor,
@@ -17,6 +20,7 @@ import {
 	scriptLanguage,
 	skuFor,
 	stockAfter,
+	waitAction,
 	wavSeconds,
 	WORDS,
 	type MergeContext,
@@ -329,5 +333,59 @@ describe('the rest', () => {
 		expect(text).toContain('5 in stock');
 		expect(text).toContain('GST 5%');
 		expect(text).toContain('2 photos');
+	});
+});
+
+describe('question and answer', () => {
+	const c = { includesGst: true, storeRates: {} };
+	const named = { ...emptyFields(), name: 'Assam tea' };
+	it('reads a number typed on its own', () => {
+		expect(plainNumber('1,200')).toBe(1200);
+		expect(plainNumber('₹ 180')).toBe(180);
+		expect(plainNumber('Rs. 99.50')).toBe(99.5);
+		expect(plainNumber('5 packets')).toBe(5);
+		expect(plainNumber('18%')).toBe(18);
+		expect(plainNumber('5 இருக்கு')).toBe(5);
+		expect(plainNumber('red saree 5')).toBeNull();
+		expect(plainNumber('five')).toBeNull();
+	});
+	it('answers the one question being asked', () => {
+		const priced = numberAnswer(named, '180', c);
+		expect(priced?.pricePaise).toBe(18000);
+		const stocked = numberAnswer(priced!, '20', c);
+		expect(stocked?.stock).toBe(20);
+		const chosen = { ...stocked!, categoryChosen: true };
+		const coded = numberAnswer(chosen, '0902', c);
+		expect(coded).toMatchObject({ hsn: '0902', gstRateBp: 500 });
+	});
+	it('does not take a number for a question that is not a number', () => {
+		expect(numberAnswer(emptyFields(), '5', c)).toBeNull();
+		const atCategory = { ...named, pricePaise: 18000, stock: 3 };
+		expect(numberAnswer(atCategory, '2', c)).toBeNull();
+		expect(numberAnswer({ ...named, pricePaise: 18000 }, '2.5', c)).toBeNull();
+	});
+	it('takes a GST rate only when it is a real rate', () => {
+		const f = { ...named, pricePaise: 18000, stock: 3, categoryChosen: true, hsn: '0902' };
+		expect(missingFields(f)).toEqual(['gst']);
+		expect(numberAnswer(f, '12%', c)).toMatchObject({ gstRateBp: 1200, gstSaid: true });
+		expect(numberAnswer(f, '7', c)).toBeNull();
+	});
+	it('knows greetings in three languages', () => {
+		expect(greeting('Hi!')).toBe('same');
+		expect(greeting('menu')).toBe('same');
+		expect(greeting('vanakkam')).toBe('tanglish');
+		expect(greeting('வணக்கம்')).toBe('ta');
+		expect(greeting('hi, red saree 1200')).toBeNull();
+	});
+	it('reads a waiting "how many?" question', () => {
+		const id = '0f6c1a1e-6d55-4a59-9a43-8f0b3a1c2d3e';
+		expect(readButton(`stockwait:${id}:1`)?.arg).toBe('1');
+		expect(readButton(`stockwait:${id}`)).toBeNull();
+		expect(waitAction('1')).toBe('stockadd');
+		expect(waitAction('2')).toBe('stockless');
+		expect(waitAction('3')).toBe('stockset');
+		expect(waitAction('9')).toBeNull();
+		expect(readButton(`menuadd:${id}`)?.action).toBe('menuadd');
+		expect(readButton(`menuadd:${id}:1`)).toBeNull();
 	});
 });

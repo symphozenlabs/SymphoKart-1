@@ -270,8 +270,8 @@
 
 <div class="mx-auto max-w-6xl space-y-6">
 	<PageHeader
-		title="Add products by WhatsApp"
-		description="Send a photo and say what it is, in English, Tamil or Thanglish. The assistant writes the listing, asks for anything missing and puts it in your store when you say yes."
+		title="Products by WhatsApp"
+		description="Chat with the assistant in English, Tamil or Thanglish. It asks what you want to do, then one question at a time to add a product or change its stock."
 	/>
 
 	<div class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -532,7 +532,7 @@
 						>
 							1
 						</span>
-						Send one or more photos of the product.
+						Say hi, then tap Add a product or Change stock.
 					</li>
 					<li class="flex gap-2.5">
 						<span
@@ -540,7 +540,7 @@
 						>
 							2
 						</span>
-						Type or say its name, price and how many you have.
+						Answer one question at a time: photo, name, price, stock, category. Type, speak or tap.
 					</li>
 					<li class="flex gap-2.5">
 						<span
@@ -548,7 +548,7 @@
 						>
 							3
 						</span>
-						Answer anything the assistant asks, and choose the category. It never guesses a price or stock.
+						It never guesses a price or stock, and you always choose the category.
 					</li>
 					<li class="flex gap-2.5">
 						<span

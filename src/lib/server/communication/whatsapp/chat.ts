@@ -349,3 +349,27 @@ export async function claimButton(storeId: string, userId: string, id: string) {
 		.returning({ id: whatsappMessages.id });
 	return rows.length ? msg.buttons : null;
 }
+
+/** Takes one button (and its message's others) off older messages, e.g. an old menu. */
+export async function dropButton(storeId: string, userId: string, id: string) {
+	await db
+		.update(whatsappMessages)
+		.set({ buttons: [] })
+		.where(
+			and(
+				eq(whatsappMessages.storeId, storeId),
+				eq(whatsappMessages.merchantUserId, userId),
+				sql`${whatsappMessages.buttons} @> ${JSON.stringify([{ id }])}::jsonb`
+			)
+		);
+}
+
+/** True when this person has never chatted with the assistant. */
+export async function chatIsEmpty(storeId: string, userId: string) {
+	const [row] = await db
+		.select({ id: whatsappMessages.id })
+		.from(whatsappMessages)
+		.where(and(eq(whatsappMessages.storeId, storeId), eq(whatsappMessages.merchantUserId, userId)))
+		.limit(1);
+	return !row;
+}

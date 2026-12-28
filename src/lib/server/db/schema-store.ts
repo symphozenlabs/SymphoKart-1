@@ -1115,9 +1115,11 @@ export type WaDraftFields = {
 	categoryGuess?: string | null;
 	existing?: { productId: string; name: string; variantId: string | null } | null;
 	notExisting?: boolean;
+	photoSkipped?: boolean;
 };
 export type WaDraftPhoto = { key: string; contentType: string; size: number };
-export type WaMessageButton = { id: string; title: string };
+/** lang: the language the button was written in, so a tap is answered in it. */
+export type WaMessageButton = { id: string; title: string; lang?: string };
 
 export const whatsappDrafts = pgTable(
 	'whatsapp_drafts',

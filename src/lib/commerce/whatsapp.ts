@@ -72,6 +72,8 @@ export type WaFields = {
 	existing?: WaExisting | null;
 	/** The merchant said it is a different product from the one that looked the same. */
 	notExisting?: boolean;
+	/** The merchant said they have no photo, so it is not asked again. */
+	photoSkipped?: boolean;
 };
 
 export type WaExisting = { productId: string; name: string; variantId: string | null };
@@ -232,6 +234,21 @@ type Words = {
 	stockNotFound: string;
 	stockNotTracked: (label: string) => string;
 	stockFailed: string;
+	hello: (name: string) => string;
+	anythingElse: string;
+	menuAdd: string;
+	menuStock: string;
+	askPhoto: string;
+	skipPhoto: string;
+	stockPick: string;
+	stockWhat: (label: string, stock: number) => string;
+	stockMore: string;
+	stockSold: string;
+	stockCount: string;
+	howMany: Record<StockAction, string>;
+	typeNumber: string;
+	noProducts: string;
+	notSure: string;
 };
 
 export const WORDS: Record<WaLanguage, Words> = {
@@ -315,7 +332,27 @@ export const WORDS: Record<WaLanguage, Words> = {
 			'I could not find that product in your store. Say its name as it is in your store.',
 		stockNotTracked: (label) =>
 			`"${label}" is set to never run out, so it has no stock count. You can change that on its product page.`,
-		stockFailed: 'Sorry, the stock could not be changed. Please try again, or change it in Stock.'
+		stockFailed: 'Sorry, the stock could not be changed. Please try again, or change it in Stock.',
+		hello: (name) =>
+			`Hello${name ? ` ${name}` : ''}! I can add products to your store and change their stock. You can write or speak in English, Tamil or Thanglish. What would you like to do?`,
+		anythingElse: 'Anything else?',
+		menuAdd: 'Add a product',
+		menuStock: 'Change stock',
+		askPhoto: 'Send a photo of the product. If you have none, tap Skip photo.',
+		skipPhoto: 'Skip photo',
+		stockPick: 'Which product? Tap one, or type its name.',
+		stockWhat: (label, stock) => `*${label}* has ${stock} in stock. What changed?`,
+		stockMore: 'More came',
+		stockSold: 'Some sold',
+		stockCount: 'Set the count',
+		howMany: {
+			stockadd: 'How many came?',
+			stockless: 'How many were sold or taken out?',
+			stockset: 'How many are there now?'
+		},
+		typeNumber: 'Please type the number, for example 5.',
+		noProducts: 'Your store has no products yet. Add one first.',
+		notSure: 'Sorry, I did not get that. What would you like to do?'
 	},
 	ta: {
 		photoFirst:
@@ -396,7 +433,27 @@ export const WORDS: Record<WaLanguage, Words> = {
 		stockNotTracked: (label) =>
 			`"${label}" ஒருபோதும் தீராது என அமைக்கப்பட்டுள்ளது, அதனால் கையிருப்பு எண் இல்லை. பொருள் பக்கத்தில் மாற்றலாம்.`,
 		stockFailed:
-			'மன்னிக்கவும், கையிருப்பை மாற்ற முடியவில்லை. மீண்டும் முயலுங்கள் அல்லது Stock பக்கத்தில் மாற்றுங்கள்.'
+			'மன்னிக்கவும், கையிருப்பை மாற்ற முடியவில்லை. மீண்டும் முயலுங்கள் அல்லது Stock பக்கத்தில் மாற்றுங்கள்.',
+		hello: (name) =>
+			`வணக்கம்${name ? ` ${name}` : ''}! உங்கள் கடையில் பொருட்களைச் சேர்க்கவும் கையிருப்பை மாற்றவும் நான் உதவுவேன். ஆங்கிலம், தமிழ் அல்லது தங்கிலீஷில் எழுதலாம் அல்லது பேசலாம். என்ன செய்ய வேண்டும்?`,
+		anythingElse: 'வேறு ஏதாவது?',
+		menuAdd: 'பொருள் சேர்',
+		menuStock: 'கையிருப்பு மாற்று',
+		askPhoto: 'பொருளின் புகைப்படத்தை அனுப்புங்கள். புகைப்படம் இல்லையென்றால் "புகைப்படம் வேண்டாம்" என்பதைத் தொடுங்கள்.',
+		skipPhoto: 'புகைப்படம் வேண்டாம்',
+		stockPick: 'எந்தப் பொருள்? ஒன்றைத் தொடுங்கள், அல்லது அதன் பெயரை டைப் செய்யுங்கள்.',
+		stockWhat: (label, stock) => `*${label}* – இப்போது கையிருப்பு ${stock}. என்ன மாற்றம்?`,
+		stockMore: 'புதிதாக வந்தது',
+		stockSold: 'விற்றது',
+		stockCount: 'எண்ணிக்கையை மாற்று',
+		howMany: {
+			stockadd: 'எத்தனை வந்தது?',
+			stockless: 'எத்தனை விற்றது அல்லது எடுக்கப்பட்டது?',
+			stockset: 'இப்போது எத்தனை இருக்கிறது?'
+		},
+		typeNumber: 'எண்ணை டைப் செய்யுங்கள், உதாரணமாக 5.',
+		noProducts: 'உங்கள் கடையில் இன்னும் பொருட்கள் இல்லை. முதலில் ஒன்றைச் சேர்க்கவும்.',
+		notSure: 'மன்னிக்கவும், புரியவில்லை. என்ன செய்ய வேண்டும்?'
 	},
 	tanglish: {
 		photoFirst:
@@ -479,7 +536,27 @@ export const WORDS: Record<WaLanguage, Words> = {
 		stockNotTracked: (label) =>
 			`"${label}" eppovum theeradhu nu set pannirukku, adhanala stock count illa. Product page la maathalam.`,
 		stockFailed:
-			'Sorry, stock maatha mudiyala. Thirumba try pannunga, illa Stock page la maathunga.'
+			'Sorry, stock maatha mudiyala. Thirumba try pannunga, illa Stock page la maathunga.',
+		hello: (name) =>
+			`Vanakkam${name ? ` ${name}` : ''}! Unga store la product add panna, stock maatha naan help pannuven. English, Tamil illa Thanglish la type pannalam illa pesalam. Enna pannanum?`,
+		anythingElse: 'Vera edhavadhu?',
+		menuAdd: 'Product add pannu',
+		menuStock: 'Stock maathu',
+		askPhoto: 'Product photo anuppunga. Photo illana "Photo vendam" thodunga.',
+		skipPhoto: 'Photo vendam',
+		stockPick: 'Endha product? Onna thodunga, illa adhoda peru type pannunga.',
+		stockWhat: (label, stock) => `*${label}* – ippo stock la ${stock}. Enna maarichu?`,
+		stockMore: 'Pudhusa vandhuchu',
+		stockSold: 'Vithuduchu',
+		stockCount: 'Count maathu',
+		howMany: {
+			stockadd: 'Evlo vandhuchu?',
+			stockless: 'Evlo vithuchu illa eduthaanga?',
+			stockset: 'Ippo evlo irukku?'
+		},
+		typeNumber: 'Number type pannunga, udharanathukku 5.',
+		noProducts: 'Unga store la innum product illa. Mudhalla onnu add pannunga.',
+		notSure: 'Sorry, puriyala. Enna pannanum?'
 	}
 };
 
@@ -529,7 +606,7 @@ export function clipText(s: string, max: number): string {
  * stock, which variant) and sometimes with what: "cat:{draft}:{category}",
  * "stockadd:{variant}:{quantity}".
  */
-export type WaButton = { id: string; title: string };
+export type WaButton = { id: string; title: string; lang?: string };
 export const WA_BUTTON_ACTIONS = [
 	'publish',
 	'change',
@@ -543,7 +620,16 @@ export const WA_BUTTON_ACTIONS = [
 	'stockadd',
 	'stockset',
 	'stockless',
-	'stockno'
+	'stockno',
+	'menuadd',
+	'menustock',
+	'skipphoto',
+	'stockitem',
+	'stockvar',
+	'stockmore',
+	'stocksold',
+	'stockcount',
+	'stockwait'
 ] as const;
 export type WaButtonAction = (typeof WA_BUTTON_ACTIONS)[number];
 export const STOCK_ACTIONS = ['stockadd', 'stockset', 'stockless'] as const;
@@ -560,7 +646,11 @@ export function readButton(
 	const arg = m[3]?.toLowerCase() ?? null;
 	// Each action takes its own kind of extra, or none.
 	const wants =
-		action === 'cat' ? 'uuid' : (STOCK_ACTIONS as readonly string[]).includes(action) ? 'n' : null;
+		action === 'cat'
+			? 'uuid'
+			: (STOCK_ACTIONS as readonly string[]).includes(action) || action === 'stockwait'
+				? 'n'
+				: null;
 	if (
 		wants === 'uuid'
 			? !arg || !new RegExp(`^${UUID_RE}$`).test(arg)
@@ -580,8 +670,49 @@ export function pickButton(text: string, buttons: WaButton[]): WaButton | null {
 	if (cmd === 'yes') return buttons[0] ?? null;
 	const action = (b: WaButton) => readButton(b.id)?.action;
 	if (cmd === 'cancel')
-		return buttons.find((b) => ['cancel', 'stockno', 'decline'].includes(action(b) ?? '')) ?? null;
+		return (
+			buttons.find((b) =>
+				['cancel', 'stockno', 'stockwait', 'decline'].includes(action(b) ?? '')
+			) ?? null
+		);
 	if (cmd === 'change') return buttons.find((b) => action(b) === 'change') ?? null;
+	return null;
+}
+
+/** What a waiting "how many?" question was for: stockwait:{variant}:{1|2|3}. */
+export const WAIT_CODES: Record<StockAction, string> = {
+	stockadd: '1',
+	stockless: '2',
+	stockset: '3'
+};
+export const waitAction = (code: string | null): StockAction | null =>
+	(Object.keys(WAIT_CODES) as StockAction[]).find((a) => WAIT_CODES[a] === code) ?? null;
+
+/**
+ * A reply that is only a number ("1,200", "₹ 180", "5 packets", "18%"),
+ * read without the AI when a number was asked for. Null otherwise.
+ */
+export function plainNumber(text: string): number | null {
+	const t = text
+		.toLowerCase()
+		.replace(
+			/₹|\brs\b\.?|\binr\b|\brupees?\b|ரூபாய்|ரூ\.?|\bpcs\b|\bpieces?\b|\bpackets?\b|\bnos\b|\bpercent\b|%|\birukku\b|இருக்கு/g,
+			''
+		)
+		.replace(/(\d),(?=\d)/g, '$1')
+		.trim();
+	return /^\d{1,9}(\.\d{1,2})?$/.test(t) ? Number(t) : null;
+}
+
+/** "hi", "vanakkam", "menu": show what the assistant can do, with no AI. */
+export function greeting(text: string): WaLanguage | 'same' | null {
+	const t = text
+		.trim()
+		.toLowerCase()
+		.replace(/[.!\s]+$/u, '');
+	if (['வணக்கம்', 'ஹலோ'].includes(t)) return 'ta';
+	if (['vanakkam', 'vanakam'].includes(t)) return 'tanglish';
+	if (['hi', 'hii', 'hello', 'hey', 'menu', 'start', 'help', 'options'].includes(t)) return 'same';
 	return null;
 }
 
@@ -706,6 +837,53 @@ export function rateFor(
 	return storeRates[hsn] ?? sug?.rateBp ?? null;
 }
 
+/**
+ * A plain number typed as the answer to the one question being asked
+ * (price, stock, HSN code or GST rate): applied with no AI. Null when the
+ * question is not a number one, or the number does not fit it.
+ */
+export function numberAnswer(
+	f: WaFields,
+	text: string,
+	c: { includesGst: boolean; storeRates: Record<string, number> }
+): WaFields | null {
+	const n = plainNumber(text);
+	if (n === null) return null;
+	const asked = missingFields(f)[0];
+	const out: WaFields = { ...f, tags: [...f.tags] };
+	const regst = () => {
+		if (out.hsn && !out.gstSaid)
+			out.gstRateBp = rateFor(out.hsn, out.pricePaise, c.includesGst, c.storeRates);
+		return out;
+	};
+	if (asked === 'price') {
+		if (n < 1) return null;
+		out.pricePaise = Math.round(n * 100);
+		if (out.mrpPaise !== null && out.mrpPaise <= out.pricePaise) out.mrpPaise = null;
+		return regst();
+	}
+	if (asked === 'stock') {
+		if (!Number.isInteger(n) || n > 10_000_000) return null;
+		out.stock = n;
+		return out;
+	}
+	if (asked === 'hsn') {
+		const code = text.trim();
+		if (!/^\d+$/.test(code) || hsnSacProblem(code)) return null;
+		out.hsn = code;
+		out.gstSaid = false;
+		return regst();
+	}
+	if (asked === 'gst') {
+		const bp = Math.round(n * 100);
+		if (!isGstRate(bp)) return null;
+		out.gstRateBp = bp;
+		out.gstSaid = true;
+		return out;
+	}
+	return null;
+}
+
 export type MergeContext = {
 	/** Everything the merchant said about this product, typed or spoken. */
 	words: string;
@@ -734,7 +912,7 @@ export function mergeReading(f: WaFields, r: WaReading, c: MergeContext): WaFiel
 	if (r.category && (answering || key(c.words).includes(key(r.category)))) {
 		const hit = c.categories.find((x) => key(x.name) === key(r.category));
 		out.categoryId = hit?.id ?? null;
-		out.newCategory = hit ? null : r.category;
+		out.newCategory = hit ? null : r.category.charAt(0).toUpperCase() + r.category.slice(1);
 		out.categoryChosen = true;
 	} else if (r.category) out.categoryGuess = r.category;
 

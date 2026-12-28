@@ -96,6 +96,8 @@ export type WaAsk = {
 	hsn: HsnItem[];
 	/** The store's products, by ref: name and, when there are several, their options. */
 	products: { ref: string; name: string; options?: string[] }[];
+	/** The question the owner was just asked (name, price, stock, category, hsn, gst), if any. */
+	asked: string | null;
 };
 
 export type WaAnswer =
@@ -132,6 +134,7 @@ ${JSON.stringify(a.hsn)}
 <product_so_far>
 ${JSON.stringify(sofar)}
 </product_so_far>
+${a.asked ? `\nThe owner was just asked for the product's ${a.asked === 'hsn' ? 'HSN code' : a.asked === 'gst' ? 'GST rate' : a.asked}. A short reply is most likely the answer to that question (intent "product"): for a category, put their answer in "category".\n` : ''}
 ${a.audio ? '' : `\n<owner_message>\n${a.text}\n</owner_message>\n`}`;
 
 	const answer = await askGemini({
